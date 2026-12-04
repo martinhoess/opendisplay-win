@@ -9,6 +9,7 @@
 #include <chrono>
 #include <climits>
 #include <cstdio>
+#include <mutex>
 #include <set>
 #include <string>
 #include <vector>
@@ -34,6 +35,19 @@ bool WaitUntil(Predicate pred, int timeoutMs, int pollMs = 150)
         waited += pollMs;
     }
     return pred();
+}
+
+// Sizes whose registration UAC prompt was declined/failed this run (w<<32|h).
+// Without it every reconnect for such a size would prompt again (same idea as
+// MTT's g_mttEdidDeclinedKey, but a set: two iPads or two Split View sizes
+// would otherwise alternate the one key and prompt again). A restart clears it.
+std::mutex g_registerDeclinedMutex;
+std::set<uint64_t> g_registerDeclined;
+
+bool RegisterDeclined(uint64_t key)
+{
+    std::lock_guard<std::mutex> lock(g_registerDeclinedMutex);
+    return g_registerDeclined.count(key) != 0;
 }
 
 // Looks up the desktop rect of the monitor with the given GDI device name
@@ -242,6 +256,12 @@ bool WriteResolutionSlots(const std::vector<Res>& list)
 
 } // namespace
 
+bool VirtualDisplay::IsRegistered(uint32_t width, uint32_t height)
+{
+    // Both turns: eviction drops single entries, and a rebuild may rotate.
+    return IsResolutionRegistered(width, height) && IsResolutionRegistered(height, width);
+}
+
 VirtualDisplay::VirtualDisplay() = default;
 
 VirtualDisplay::~VirtualDisplay()
@@ -314,9 +334,9 @@ void VirtualDisplay::KeepAliveLoop()
     }
 }
 
-bool VirtualDisplay::RegisterResolutions(uint32_t width, uint32_t height)
+bool VirtualDisplay::RegisterResolutions(const std::vector<Size>& sizes)
 {
-    // Ensure both this resolution and its rotation (swapped W/H) are among the
+    // Ensure each resolution and its rotation (swapped W/H) are among the
     // registered custom modes, preserving what's already there (other iPads).
     std::vector<Res> list = ReadRegisteredResolutions();
     auto ensure = [&](DWORD w, DWORD h) {
@@ -325,17 +345,38 @@ bool VirtualDisplay::RegisterResolutions(uint32_t width, uint32_t height)
                 return;
         list.push_back({w, h, 60});
     };
-    ensure(width, height);
-    ensure(height, width);
+    auto requested = [&](const Res& r) {
+        for (const auto& s : sizes)
+            if ((r.w == s.first && r.h == s.second) || (r.w == s.second && r.h == s.first))
+                return true;
+        return false;
+    };
+    for (const auto& s : sizes) {
+        ensure(s.first, s.second);
+        ensure(s.second, s.first);
+    }
 
-    // Only 5 slots — if we overflow, keep the most recently needed ones.
-    if (list.size() > 5)
-        list.erase(list.begin(), list.end() - 5);
+    // Only 5 slots. On overflow drop the smallest other size first: those are
+    // Split View windows (upstream #357), while the native panels are the
+    // largest and must stay, or going fullscreen again would need a UAC prompt.
+    while (list.size() > 5) {
+        auto victim = list.end();
+        for (auto it = list.begin(); it != list.end(); ++it) {
+            if (requested(*it))
+                continue;
+            if (victim == list.end() ||
+                static_cast<uint64_t>(it->w) * it->h < static_cast<uint64_t>(victim->w) * victim->h)
+                victim = it;
+        }
+        if (victim == list.end())
+            break; // only requested sizes left (or duplicates of them)
+        list.erase(victim);
+    }
 
     return WriteResolutionSlots(list); // needs admin
 }
 
-bool VirtualDisplay::SelfElevateRegister(uint32_t width, uint32_t height)
+bool VirtualDisplay::SelfElevateRegister(const std::vector<Size>& sizes)
 {
     // Relaunch ourselves elevated to do just the one HKLM write (single UAC
     // prompt), then continue running un-elevated. Registering a new iPad's
@@ -343,7 +384,9 @@ bool VirtualDisplay::SelfElevateRegister(uint32_t width, uint32_t height)
     wchar_t exe[MAX_PATH];
     if (GetModuleFileNameW(nullptr, exe, MAX_PATH) == 0)
         return false;
-    std::wstring args = L"--register-resolution " + std::to_wstring(width) + L" " + std::to_wstring(height);
+    std::wstring args = L"--register-resolution";
+    for (const auto& s : sizes)
+        args += L" " + std::to_wstring(s.first) + L" " + std::to_wstring(s.second);
 
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof(sei);
@@ -359,7 +402,83 @@ bool VirtualDisplay::SelfElevateRegister(uint32_t width, uint32_t height)
     DWORD code = 1;
     GetExitCodeProcess(sei.hProcess, &code);
     CloseHandle(sei.hProcess);
-    return code == 0 && IsResolutionRegistered(width, height);
+    if (code != 0)
+        return false;
+    for (const auto& s : sizes)
+        if (!IsResolutionRegistered(s.first, s.second))
+            return false;
+    return true;
+}
+
+bool VirtualDisplay::EnsureRegistered(const std::vector<Size>& sizes, const std::string& logTag)
+{
+    std::vector<Size> missing;
+    for (const auto& s : sizes)
+        if (!IsResolutionRegistered(s.first, s.second) || !IsResolutionRegistered(s.second, s.first))
+            missing.push_back(s);
+    if (missing.empty())
+        return true;
+    const uint64_t key = (static_cast<uint64_t>(missing[0].first) << 32) | missing[0].second;
+    if (RegisterDeclined(key)) {
+        Logf(logTag, "resolution %ux%u: admin prompt was declined earlier this run, not asking again "
+                     "(restart the app to retry)\n", missing[0].first, missing[0].second);
+        return false;
+    }
+    if (!RegisterResolutions(missing) && !SelfElevateRegister(missing)) {
+        Logf(logTag, "resolution %ux%u not registered (needs admin once; UAC declined?)\n", missing[0].first,
+             missing[0].second);
+        std::lock_guard<std::mutex> lock(g_registerDeclinedMutex);
+        g_registerDeclined.insert(key);
+        return false;
+    }
+    for (const auto& s : missing)
+        Logf(logTag, "registered resolution %ux%u\n", s.first, s.second);
+    return true;
+}
+
+bool VirtualDisplay::FitsWithoutEviction(const std::vector<Size>& sizes)
+{
+    std::vector<Res> list = ReadRegisteredResolutions();
+    auto add = [&](DWORD w, DWORD h) {
+        for (const auto& r : list)
+            if (r.w == w && r.h == h)
+                return;
+        list.push_back({w, h, 60});
+    };
+    for (const auto& s : sizes) {
+        add(s.first, s.second);
+        add(s.second, s.first);
+    }
+    return list.size() <= 5;
+}
+
+bool VirtualDisplay::SetModeInPlace()
+{
+    std::wstring name;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex_);
+        name = deviceName_;
+    }
+    if (name.empty())
+        return false;
+    DEVMODEW mode{};
+    mode.dmSize = sizeof(mode);
+    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+    mode.dmPelsWidth = targetWidth_;
+    mode.dmPelsHeight = targetHeight_;
+    mode.dmBitsPerPel = 32;
+    mode.dmDisplayFrequency = targetHz_;
+    const LONG r = ChangeDisplaySettingsExW(name.c_str(), &mode, nullptr, CDS_UPDATEREGISTRY, nullptr);
+    DEVMODEW actual{};
+    actual.dmSize = sizeof(actual);
+    if (r != DISP_CHANGE_SUCCESSFUL || !EnumDisplaySettingsW(name.c_str(), ENUM_CURRENT_SETTINGS, &actual) ||
+        actual.dmPelsWidth != targetWidth_ || actual.dmPelsHeight != targetHeight_) {
+        Logf(identity_, "in-place switch of %ls to %ux%u refused (%ld), re-adding the monitor\n", name.c_str(),
+             targetWidth_, targetHeight_, r);
+        return false;
+    }
+    Logf(identity_, "switched %ls to %ux%u in place\n", name.c_str(), targetWidth_, targetHeight_);
+    return WaitUntil([&] { return QueryMonitorRect(); }, 2000);
 }
 
 bool VirtualDisplay::EnsureResolution(uint32_t width, uint32_t height, uint32_t hz)
@@ -386,12 +505,13 @@ bool VirtualDisplay::EnsureResolution(uint32_t width, uint32_t height, uint32_t 
     // (needs admin): do it directly when already elevated, otherwise self-
     // elevate a one-off. A known iPad is already registered, so this is a
     // one-time UAC prompt the first time a new panel size is seen.
-    if (!IsResolutionRegistered(width, height)) {
-        if (!RegisterResolutions(width, height) && !SelfElevateRegister(width, height)) {
-            Logf(identity_, "resolution %ux%u not registered (needs admin once; UAC declined?)\n", width, height);
-            return false;
-        }
-    }
+    if (!EnsureRegistered({{width, height}}, identity_))
+        return false;
+
+    // Switching between registered sizes (Split View <-> fullscreen, rotation):
+    // set the mode on the monitor we have; removing and re-adding took ~4 s.
+    if (displayIndex_ >= 0 && SetModeInPlace())
+        return true;
 
     if (displayIndex_ >= 0) {
         std::wstring previous;

@@ -36,8 +36,8 @@ were contributed by Michael Sciscenti ([@mshish](https://github.com/mshish)) in
 
 The iPad app listens on TCP port 9000; the Windows sender connects to it and:
 
-1. **Virtual monitor**: creates a headless display sized to the iPad's panel,
-   so Windows sees a real second monitor you can drag windows onto. Two drivers
+1. **Virtual monitor**: creates a headless display sized to the iPad's panel
+   (or, in Split View on Parsec, to its 50% window), so Windows sees a real second monitor you can drag windows onto. Two drivers
    can provide it: the
    [MTT Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
    (one iPad at a time, a fixed monitor identity so Windows remembers where you
@@ -68,8 +68,8 @@ The iPad app listens on TCP port 9000; the Windows sender connects to it and:
    monitor's rectangle.
 
 It reconnects on its own if the iPad app is closed/reopened or the link drops,
-and rebuilds the pipeline when the iPad sends a new size (for example after a
-rotation).
+and rebuilds the pipeline when the iPad sends a new size (after a rotation, or
+when Split View changes its window; see [INSTALL.md](INSTALL.md)).
 
 **Pause mode.** When Windows locks, the display turns off, or a UAC prompt
 switches to the secure desktop, the connection stays up and the iPad shows a
@@ -224,7 +224,8 @@ build\Release\opendisplay-win.exe 127.0.0.1
 ```
 
 `--rotate-after N` sends a second `hello` with the panel dimensions swapped
-after N frames, i.e. what the iPad sends when it is turned.
+after N frames, i.e. what the iPad sends when it is turned. `--resize-after N
+--resize WxH` sends one with another size instead, like a Split View window.
 
 Two iPads at once can be faked over the loopback range (Parsec driver): bind
 one mock to `127.0.0.1` and another to `127.0.0.2` (`--host`), then start a

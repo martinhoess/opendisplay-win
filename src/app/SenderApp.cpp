@@ -30,6 +30,7 @@
 #include <wrl/client.h>
 #include "display/ExistingMonitor.h"
 #include "display/MttVddSettings.h"
+#include "display/VirtualDisplay.h"
 #include "encode/H264Encoder.h"
 #include "input/InputInjector.h"
 #include "net/Connection.h"
@@ -205,6 +206,66 @@ uint32_t EvenClamp(int32_t v, uint32_t fallback)
 uint32_t HelloDim(DisplayBackendKind kind, int32_t v, uint32_t fallback)
 {
     return kind == DisplayBackendKind::Mtt ? Align16Clamp(v, fallback) : EvenClamp(v, fallback);
+}
+
+// Since upstream #357 a hello carries the receiver's window, not its panel.
+// Learns the panel (largest hello seen per iPad id, saved in the config).
+// Parsec: at connect, registers the panel and its 50% Split View pane in one
+// UAC prompt, so later switches need none; a window of a registered size is
+// built as it is (no bars). Any other window becomes the panel size and the
+// receiver aspect-fits. `curW`/`curH`: running pipeline, 0 at connect.
+void PanelSizeForHello(const std::string& ip, const std::string& id, DisplayBackendKind kind, uint32_t curW,
+                       uint32_t curH, int32_t& w, int32_t& h)
+{
+    if (id.empty() || w <= 0 || h <= 0)
+        return;
+    const uint32_t hl = static_cast<uint32_t>((std::max)(w, h));
+    const uint32_t hs = static_cast<uint32_t>((std::min)(w, h));
+    uint32_t pl = 0, ps = 0;
+    bool knownBefore = false;
+    {
+        Config cfg = Config::Load();
+        knownBefore = cfg.PanelForId(id, pl, ps);
+        if (!knownBefore || static_cast<uint64_t>(hl) * hs > static_cast<uint64_t>(pl) * ps) {
+            pl = hl;
+            ps = hs;
+            cfg.RememberPanel(id, pl, ps);
+            cfg.Save();
+            Logf(ip, "panel size for %s: %ux%u\n", id.c_str(), pl, ps);
+        }
+    }
+    const bool parsec = kind == DisplayBackendKind::Parsec;
+    // Only for a panel learned on an earlier connection: a first contact in
+    // Split View would take the window for the panel and register wrong sizes.
+    if (parsec && curW == 0 && knownBefore && pl > 20) {
+        // Only into free slots: pushing out another iPad's sizes would cost
+        // that iPad a prompt, and then this one again (5 slots, 4 per iPad).
+        // The divider is 20 px: 2 x 1356 + 20 = 2732 on the 12.9" iPad Pro.
+        const std::vector<VirtualDisplay::Size> sizes{{pl & ~1u, ps & ~1u}, {((pl - 20) / 2) & ~1u, ps & ~1u}};
+        if (VirtualDisplay::FitsWithoutEviction(sizes))
+            VirtualDisplay::EnsureRegistered(sizes, ip);
+    }
+    if (hl == pl && hs == ps)
+        return; // fullscreen
+    // A window size we can build without a prompt - unless another iPad holds
+    // the panel: it shares the one mode, so build at the panel size and join.
+    int holders = 0;
+    {
+        std::lock_guard<std::mutex> lock(Panel().mutex);
+        holders = Panel().holders;
+    }
+    if (parsec && holders <= (curW ? 1 : 0) && VirtualDisplay::IsRegistered(EvenClamp(w, 0), EvenClamp(h, 0)))
+        return;
+    // Device orientation: a Split View pane has the full height; for a free
+    // window keep the device orientation the running size shows (by the same
+    // rule: a 1356x2048 pane is a landscape iPad), or its shape at connect.
+    const uint32_t hh = static_cast<uint32_t>(h);
+    const bool runningLandscape = curH == ps ? true : curH == pl ? false : curW > curH;
+    const bool landscape = hh == ps ? true : hh == pl ? false : curW ? runningLandscape : w > h;
+    const int32_t winW = w, winH = h;
+    w = static_cast<int32_t>(landscape ? pl : ps);
+    h = static_cast<int32_t>(landscape ? ps : pl);
+    Logf(ip, "hello %dx%d is a window, building at the panel size %dx%d\n", winW, winH, w, h);
 }
 
 uint32_t EvenCeil(uint32_t v)
@@ -831,12 +892,14 @@ while (!stopRequested_) {
         bool welcomeSent = conn->SendFrame(reinterpret_cast<const uint8_t*>(kWelcome), sizeof(kWelcome) - 1);
         Logf(ip, "welcome sent: %s\n", welcomeSent ? "yes" : "FAILED");
 
-        uint32_t width = HelloDim(backend->Kind(), hello.pixelsWide, 1920);
-        uint32_t height = HelloDim(backend->Kind(), hello.pixelsHigh, 1080);
+        int32_t helloW = hello.pixelsWide, helloH = hello.pixelsHigh;
+        PanelSizeForHello(ip, hello.id, backend->Kind(), 0, 0, helloW, helloH);
+        uint32_t width = HelloDim(backend->Kind(), helloW, 1920);
+        uint32_t height = HelloDim(backend->Kind(), helloH, 1080);
         Logf(ip, "hello: %dx%d -> %ux%u\n", hello.pixelsWide, hello.pixelsHigh, width, height);
-        // Raw hello size (unaligned): MTT generates the per-iPad EDID from it.
-        backend->BeginConnection(hello.pixelsWide > 0 ? static_cast<uint32_t>(hello.pixelsWide) : 0,
-                                 hello.pixelsHigh > 0 ? static_cast<uint32_t>(hello.pixelsHigh) : 0);
+        // Raw size (unaligned): MTT generates the per-iPad EDID from it.
+        backend->BeginConnection(helloW > 0 ? static_cast<uint32_t>(helloW) : 0,
+                                 helloH > 0 ? static_cast<uint32_t>(helloH) : 0);
 
         // Only iPads of the panel size that is already on the air may join (see
         // AcquirePanel). A different one hangs up and keeps checking back, so
@@ -991,9 +1054,11 @@ std::thread reader([&] {
                         // Rotation / panel-size change: rebuild. Same-size hello
                         // again (common right after connect) must not tear down
                         // capture+encoder under live input - that flash+crash.
+                        int32_t helloW = msg->hello.pixelsWide, helloH = msg->hello.pixelsHigh;
+                        PanelSizeForHello(ip, msg->hello.id, backend->Kind(), width, height, helloW, helloH);
                         std::lock_guard<std::mutex> lock(pipelineMutex);
-                        uint32_t w = HelloDim(backend->Kind(), msg->hello.pixelsWide, width);
-                        uint32_t h = HelloDim(backend->Kind(), msg->hello.pixelsHigh, height);
+                        uint32_t w = HelloDim(backend->Kind(), helloW, width);
+                        uint32_t h = HelloDim(backend->Kind(), helloH, height);
                         const int port = msg->hello.cursorPort;
                         auto retuneCursor = [&]() {
                             std::lock_guard<std::mutex> clock(cursorNetMutex);
@@ -1016,6 +1081,35 @@ std::thread reader([&] {
                                  msg->hello.pixelsWide, msg->hello.pixelsHigh);
                             retuneCursor();
                             break;
+                        }
+                        // Split View / Slide Over (upstream #357, iPadOS 27+): the
+                        // receiver reports its window size on every layout change.
+                        // Mid-session a smaller window, or on Parsec a size that
+                        // would need a UAC prompt while this thread blocks, keeps
+                        // the pipeline; the receiver aspect-fits the picture. If
+                        // the window's shape flipped (iPad turned, or a landscape
+                        // iPad split into portrait panes), turn the current picture
+                        // instead: fits better, and Parsec registered that rotation
+                        // along with the size.
+                        // A registered Parsec size is built as it is: PanelSizeForHello
+                        // chose it for this window, and no UAC prompt can come.
+                        const bool parsec = backend->Kind() == DisplayBackendKind::Parsec;
+                        const bool registered = parsec && VirtualDisplay::IsRegistered(w, h);
+                        const bool smaller =
+                            !registered && static_cast<uint64_t>(w) * h < static_cast<uint64_t>(width) * height;
+                        const bool needsUac = parsec && !registered;
+                        if (smaller || needsUac) {
+                            if ((w > h) == (width > height)) {
+                                Logf(ip, "hello again: %dx%d -> %s, keeping pipeline at %ux%u\n",
+                                     msg->hello.pixelsWide, msg->hello.pixelsHigh,
+                                     smaller ? "smaller window (Split View?)" : "unregistered size", width, height);
+                                retuneCursor();
+                                break;
+                            }
+                            Logf(ip, "hello again: %dx%d -> window shape flipped, rotating the current %ux%u\n",
+                                 msg->hello.pixelsWide, msg->hello.pixelsHigh, width, height);
+                            w = height;
+                            h = width;
                         }
                         Logf(ip, "hello again: %dx%d -> rebuilding pipeline at %ux%u\n", msg->hello.pixelsWide,
                                msg->hello.pixelsHigh, w, h);

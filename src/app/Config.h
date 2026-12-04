@@ -30,6 +30,11 @@ struct Config {
     // more than one Wi-Fi device is visible (never guess without this).
     std::vector<std::string> usbLinkSerials;
     std::vector<std::string> usbLinkIds;
+    // Learned panel size per hello.id (parallel arrays, "<long>x<short>"): the
+    // largest hello seen. Since upstream #357 a hello carries the window, so
+    // a Split View connect builds at this size instead (no UAC, no rebuild).
+    std::vector<std::string> panelIds;
+    std::vector<std::string> panelSizes;
     uint16_t port = 9000;         // the iPad receiver's fixed listen port
     bool autoReconnect = true;    // start streaming automatically on launch
 
@@ -79,6 +84,11 @@ struct Config {
     void RememberUsbSerialId(const std::string& serial, const std::string& id);
     // Empty if we have not seen hello for this serial yet.
     std::string IdForUsbSerial(const std::string& serial) const;
+
+    // Record / look up the panel size (long x short side) for a hello.id.
+    // PanelForId returns false (and leaves the outputs) if none is known.
+    void RememberPanel(const std::string& id, uint32_t longSide, uint32_t shortSide);
+    bool PanelForId(const std::string& id, uint32_t& longSide, uint32_t& shortSide) const;
 
     // Drop leftover USB-discovery rows (127.0.0.1 / ::1 / localhost as the
     // primary Your iPads address). Real Nearby (Wi-Fi) adds keep a LAN IP;

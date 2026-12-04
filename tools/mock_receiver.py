@@ -232,6 +232,9 @@ def main() -> int:
                     help="replay that stroke every N seconds (0 = play it once)")
     ap.add_argument("--rotate-after", type=int, default=0,
                     help="after N video frames, send a second hello with width/height swapped")
+    ap.add_argument("--resize-after", type=int, default=0,
+                    help="after N video frames, send a second hello with --resize (Split View, upstream #357)")
+    ap.add_argument("--resize", default="1180x1640", help="WxH for --resize-after")
     ap.add_argument("--stall-after", type=int, default=0,
                     help="after N video frames, stop reading for --stall-secs so the sender "
                          "runs into send backpressure and drops a frame (0 = never)")
@@ -337,6 +340,12 @@ def main() -> int:
                 rotated = hello_json(width, height)
                 send_frame(conn, rotated.encode("utf-8"))
                 print(f"[mock] sent rotation hello: {rotated}")
+
+            if args.resize_after and video_frames == args.resize_after:
+                rw, rh = (int(v) for v in args.resize.lower().split("x"))
+                resized = hello_json(rw, rh)
+                send_frame(conn, resized.encode("utf-8"))
+                print(f"[mock] sent resize hello: {resized}")
 
             if args.max_frames and video_frames >= args.max_frames:
                 print("[mock] reached --max-frames, closing")

@@ -1,5 +1,9 @@
 #pragma once
 
+#include <vector>
+
+#include <utility>
+
 #include <windows.h>
 
 #include <atomic>
@@ -43,6 +47,10 @@ public:
     // re-adds the display so the driver re-reads the registry.
     bool EnsureResolution(uint32_t width, uint32_t height, uint32_t hz = 60);
 
+    // True if width x height is already a registered custom mode, so
+    // EnsureResolution won't need a UAC prompt for it.
+    static bool IsRegistered(uint32_t width, uint32_t height);
+
     // Rect of the virtual monitor within the Windows virtual desktop
     // (SM_XVIRTUALSCREEN-relative), valid after a successful EnsureResolution().
     // Thread-safe: the keepalive poll updates it when the user drags the
@@ -78,10 +86,23 @@ public:
     // Registers a custom resolution (and its rotation) as a parsec-vdd mode so
     // the virtual monitor can use the iPad's native size. Writing needs admin;
     // used by the `--register-resolution` one-off and by the self-elevate path.
-    static bool RegisterResolutions(uint32_t width, uint32_t height);
+    // Takes several sizes so they cost a single UAC prompt.
+    using Size = std::pair<uint32_t, uint32_t>;
+    static bool RegisterResolutions(const std::vector<Size>& sizes);
+
+    // Registers whatever of `sizes` is missing: directly when elevated, else
+    // with one UAC prompt. A declined prompt is remembered for this run.
+    static bool EnsureRegistered(const std::vector<Size>& sizes, const std::string& logTag);
+
+    // True if `sizes` (with rotations) fit into the free slots, i.e.
+    // registering them would push no other iPad's size out.
+    static bool FitsWithoutEviction(const std::vector<Size>& sizes);
 
 private:
-    bool SelfElevateRegister(uint32_t width, uint32_t height);
+    static bool SelfElevateRegister(const std::vector<Size>& sizes);
+
+    // Switches the monitor we already have to the target mode (no remove/add).
+    bool SetModeInPlace();
 
     // Claims the monitor that attached since `attachedBefore` was snapshotted
     // (i.e. the one our VddAddDisplay produced) and places/sizes it.

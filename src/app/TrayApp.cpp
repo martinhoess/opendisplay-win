@@ -439,6 +439,8 @@ void SaveLearnedIds(TrayContext* ctx)
     const Config onDisk = Config::Load();
     cfg.usbLinkSerials = onDisk.usbLinkSerials;
     cfg.usbLinkIds = onDisk.usbLinkIds;
+    cfg.panelIds = onDisk.panelIds;
+    cfg.panelSizes = onDisk.panelSizes;
     cfg.Save();
 }
 
@@ -1218,6 +1220,8 @@ void OpenSettingsAndApply(HWND hwnd, TrayContext* ctx)
         const Config onDisk = Config::Load();
         ctx->cfg.usbLinkSerials = onDisk.usbLinkSerials;
         ctx->cfg.usbLinkIds = onDisk.usbLinkIds;
+        ctx->cfg.panelIds = onDisk.panelIds;
+        ctx->cfg.panelSizes = onDisk.panelSizes;
     }
 
     if (state.restartAdminRequested) {

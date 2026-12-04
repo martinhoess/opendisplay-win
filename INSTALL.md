@@ -120,6 +120,17 @@ The first time you connect a **new** iPad size, Windows asks for admin once
 (details in [Admin rights](#admin-rights) below). Accept it; the same iPad
 never asks again.
 
+**Split View (iPadOS 27).** Since OpenDisplay 1.30 the iPad reports its
+*window*, so Split View and Stage Manager send new sizes while you stream. The
+sender remembers each iPad's panel (the largest size it reported). On Parsec,
+the connect after the first one registers the panel and the 50% Split View
+pane together, once more with a single admin prompt, and only if the driver
+has free slots for them. After that, 50% and full screen are each shown
+without bars and switching between them needs no prompt. Any other window
+(1/3, 2/3, portrait halves, Slide Over) keeps the panel size and the iPad fits
+the picture into it with bars. While a second iPad of the same size streams,
+the first one stays at the panel size too, so both keep sharing the display.
+
 **Parsec: expect leftover monitors in Device Manager.** parsec-vdd mints a
 fresh monitor identity on every add and leaves the device node behind when the
 app exits, so roughly one phantom "Parsec Virtual Display" piles up per run.
@@ -144,10 +155,12 @@ un-elevated:
   size changes (and once if the driver's monitor count is 0). By hand, from an
   elevated terminal: `opendisplay-win.exe --ensure-mtt-edid <width>x<height>`.
 - **Parsec**: registering an iPad's native resolution (both orientations) as a
-  parsec-vdd custom mode, one `HKLM` write per panel size. By hand:
+  parsec-vdd custom mode, one `HKLM` write per panel size, plus its 50% Split
+  View pane (see above). parsec-vdd has five slots; when they run out, the
+  smallest other size goes first. By hand, one or more width/height pairs:
 
 ```
-build\Release\opendisplay-win.exe --register-resolution <width> <height>
+build\Release\opendisplay-win.exe --register-resolution <width> <height> [<width> <height> ...]
 ```
 
 Running the whole app as administrator is **optional** (Settings → Advanced →

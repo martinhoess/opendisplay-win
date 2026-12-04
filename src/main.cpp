@@ -277,10 +277,18 @@ int main(int argc, char** argv)
     } else if (argc >= 4 && std::string(argv[1]) == "--register-resolution") {
         // Elevated one-off: register a custom resolution (+ its rotation) so the
         // virtual monitor can use it. Invoked by the self-elevate path or by hand.
-        auto w = static_cast<uint32_t>(strtoul(argv[2], nullptr, 10));
-        auto h = static_cast<uint32_t>(strtoul(argv[3], nullptr, 10));
-        bool ok = w > 0 && h > 0 && od::VirtualDisplay::RegisterResolutions(w, h);
-        printf("register %ux%u: %s\n", w, h, ok ? "ok" : "failed");
+        // Several "W H" pairs: one prompt for a panel and its Split View size.
+        std::vector<od::VirtualDisplay::Size> sizes;
+        bool ok = (argc % 2) == 0; // pairs only
+        for (int i = 2; i + 1 < argc; i += 2) {
+            auto w = static_cast<uint32_t>(strtoul(argv[i], nullptr, 10));
+            auto h = static_cast<uint32_t>(strtoul(argv[i + 1], nullptr, 10));
+            ok = ok && w > 0 && h > 0;
+            sizes.emplace_back(w, h);
+        }
+        ok = ok && od::VirtualDisplay::RegisterResolutions(sizes);
+        for (const auto& s : sizes)
+            printf("register %ux%u: %s\n", s.first, s.second, ok ? "ok" : "failed");
         rc = ok ? 0 : 1;
     } else if (argc >= 3 && std::string(argv[1]) == "--remove-display") {
         // Explicit one-off: unplug the virtual display at this index. Cleans up

@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include <cctype>
+#include <cstdio>
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -203,6 +204,11 @@ Config Config::Load()
     const size_t linkN = (std::min)(cfg.usbLinkSerials.size(), cfg.usbLinkIds.size());
     cfg.usbLinkSerials.resize(linkN);
     cfg.usbLinkIds.resize(linkN);
+    cfg.panelIds = ReadStringArray(json, "panelIds");
+    cfg.panelSizes = ReadStringArray(json, "panelSizes");
+    const size_t panelN = (std::min)(cfg.panelIds.size(), cfg.panelSizes.size());
+    cfg.panelIds.resize(panelN);
+    cfg.panelSizes.resize(panelN);
 
     long port = 0;
     if (ReadInt(json, "port", port) && port > 0 && port <= 65535)
@@ -256,7 +262,13 @@ void Config::Save() const
     std::wstring dir = AppDataDir();
     CreateDirectoryW(dir.c_str(), nullptr); // no-op if it already exists
 
-    std::ofstream file(FilePath(), std::ios::binary | std::ios::trunc);
+    // Written to a temp file and swapped in: the sender threads read the config
+    // while the tray (or another sender) saves it, and a truncated file would
+    // load as defaults - an empty iPad list that the next Save makes permanent.
+    const std::wstring path = FilePath();
+    const std::wstring tmp =
+        path + L"." + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetCurrentThreadId()) + L".tmp";
+    std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
     if (!file)
         return;
 
@@ -276,6 +288,10 @@ void Config::Save() const
     WriteStringArray(file, "usbLinkSerials", out.usbLinkSerials);
     file << ",\n";
     WriteStringArray(file, "usbLinkIds", out.usbLinkIds);
+    file << ",\n";
+    WriteStringArray(file, "panelIds", out.panelIds);
+    file << ",\n";
+    WriteStringArray(file, "panelSizes", out.panelSizes);
     file << ",\n"
          << "  \"port\": " << out.port << ",\n"
          << "  \"autoReconnect\": " << (out.autoReconnect ? "true" : "false") << ",\n"
@@ -290,6 +306,17 @@ void Config::Save() const
          << "  \"wifiEncodeMode\": \"" << NormalizeMode(out.wifiEncodeMode) << "\",\n"
          << "  \"wifiEncodePreset\": \"" << NormalizePreset(out.wifiEncodePreset) << "\"\n"
          << "}\n";
+    file.close();
+    // A Load in another thread holds the file open without delete sharing:
+    // the replace fails for that moment, so retry briefly.
+    bool moved = false;
+    for (int i = 0; !file.fail() && !moved && i < 20; ++i) {
+        moved = MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+        if (!moved)
+            Sleep(10);
+    }
+    if (!moved)
+        DeleteFileW(tmp.c_str());
 }
 
 
@@ -343,5 +370,34 @@ std::string Config::IdForUsbSerial(const std::string& serial) const
     return {};
 }
 
+void Config::RememberPanel(const std::string& id, uint32_t longSide, uint32_t shortSide)
+{
+    if (id.empty())
+        return;
+    const std::string size = std::to_string(longSide) + "x" + std::to_string(shortSide);
+    for (size_t i = 0; i < panelIds.size() && i < panelSizes.size(); ++i) {
+        if (panelIds[i] == id) {
+            panelSizes[i] = size;
+            return;
+        }
+    }
+    panelIds.push_back(id);
+    panelSizes.push_back(size);
+}
+
+bool Config::PanelForId(const std::string& id, uint32_t& longSide, uint32_t& shortSide) const
+{
+    for (size_t i = 0; i < panelIds.size() && i < panelSizes.size(); ++i) {
+        if (panelIds[i] != id)
+            continue;
+        unsigned l = 0, s = 0;
+        if (sscanf_s(panelSizes[i].c_str(), "%ux%u", &l, &s) != 2 || l == 0 || s == 0)
+            return false;
+        longSide = l;
+        shortSide = s;
+        return true;
+    }
+    return false;
+}
 
 } // namespace od
