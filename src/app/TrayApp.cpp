@@ -441,6 +441,7 @@ void SaveLearnedIds(TrayContext* ctx)
     cfg.usbLinkIds = onDisk.usbLinkIds;
     cfg.panelIds = onDisk.panelIds;
     cfg.panelSizes = onDisk.panelSizes;
+    cfg.ignoreDecodeBudget = onDisk.ignoreDecodeBudget; // file-only key, may be hand-edited
     cfg.Save();
 }
 
