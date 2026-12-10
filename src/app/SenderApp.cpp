@@ -534,6 +534,7 @@ void SenderApp::RunLoop(std::string ip, uint16_t port)
     EncodeKnobs sessionEncode;
     EncodeMode sessionEncodeMode = EncodeMode::Dynamic;
     EncodePreset sessionEncodePreset = EncodePreset::Speed;
+    bool sessionIgnoreDecodeBudget = false;
 
     // Bumped on every (re)build - duplication rebuilt, mode may have changed.
     std::atomic<uint32_t> pipelineGen{0};
@@ -945,6 +946,7 @@ while (!stopRequested_) {
             const Config cfg = Config::Load();
             sessionEncodeMode = ParseEncodeMode(usbSession ? cfg.usbEncodeMode : cfg.wifiEncodeMode);
             sessionEncodePreset = ParseEncodePreset(usbSession ? cfg.usbEncodePreset : cfg.wifiEncodePreset);
+            sessionIgnoreDecodeBudget = cfg.ignoreDecodeBudget;
             sessionEncode = ResolveEncodeKnobs(usbSession, sessionEncodeMode, sessionEncodePreset);
             if (sessionEncode.useQualityRc) {
                 Logf(ip, "%s encode profile: mode=%s preset=%s QualityRC q=%u QVs=%u GOP=%us\n",
@@ -1542,6 +1544,9 @@ std::thread reader([&] {
                     std::lock_guard<std::mutex> rlock(rateHelloMutex);
                     rh = rateHello;
                 }
+                if (sessionIgnoreDecodeBudget)
+                    for (VideoCapEntry& e : rh.videoCaps)
+                        e.maxPixelsPerSecond = 0;
                 // Never above the rate the encoder is configured for (kFps:
                 // timestamps, bitrate and GOP assume it) or the head's refresh.
                 const uint32_t receiverLimit = StreamFpsLimit(rh, "h264", fpsLimitW, fpsLimitH);
@@ -1555,9 +1560,9 @@ std::thread reader([&] {
                         if (e.codec == "h264")
                             capsRate = (std::max)(capsRate, e.maxFrameRate);
                     Logf(ip, "fps limit %u (receiver %u: displayMaxFrameRate=%u, h264 videoCaps maxFrameRate=%u, %zu caps; "
-                             "encoder %u, head %u Hz, %ux%u)\n",
+                             "encoder %u, head %u Hz, %ux%u%s)\n",
                          limit, receiverLimit, rh.displayMaxFrameRate, capsRate, rh.videoCaps.size(), kFps, fpsLimitHz,
-                         fpsLimitW, fpsLimitH);
+                         fpsLimitW, fpsLimitH, sessionIgnoreDecodeBudget ? ", decode budget ignored" : "");
                 }
                 fpsLimit = limit;
                 slot = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / fpsLimit));

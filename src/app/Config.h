@@ -47,6 +47,12 @@ struct Config {
     // the configured Wi-Fi address. Default ON matches today's behavior.
     bool usbWifiFailover = true;
 
+    // Pace by the receiver's display rate and maxFrameRate only, ignoring its
+    // decode budget (hello videoCaps maxPixelsPerSecond). The iPad Air 2 and
+    // mini 4 announce H.264 Level 4.2, which holds a 2048x1536 panel to 42 fps.
+    // Default OFF keeps the receiver's limit. Config file only, no Settings UI.
+    bool ignoreDecodeBudget = false;
+
     // Simple Picture control: "speed" | "balanced" | "quality".
     // Always Dynamic under the hood when separateUsbWifiPicture is false.
     std::string picturePreset = "speed";
