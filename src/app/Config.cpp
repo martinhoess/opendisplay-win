@@ -215,6 +215,7 @@ Config Config::Load()
         cfg.port = static_cast<uint16_t>(port);
     ReadBool(json, "autoReconnect", cfg.autoReconnect);
     ReadBool(json, "usbWifiFailover", cfg.usbWifiFailover);
+    ReadBool(json, "ignoreDecodeBudget", cfg.ignoreDecodeBudget);
     ReadBool(json, "separateUsbWifiPicture", cfg.separateUsbWifiPicture);
     {
         const std::string v = ReadString(json, "displayBackend");
@@ -296,6 +297,7 @@ void Config::Save() const
          << "  \"port\": " << out.port << ",\n"
          << "  \"autoReconnect\": " << (out.autoReconnect ? "true" : "false") << ",\n"
          << "  \"usbWifiFailover\": " << (out.usbWifiFailover ? "true" : "false") << ",\n"
+         << "  \"ignoreDecodeBudget\": " << (out.ignoreDecodeBudget ? "true" : "false") << ",\n"
          << "  \"displayBackend\": \""
          << ((out.displayBackend == "mtt" || out.displayBackend == "parsec") ? out.displayBackend : "auto")
          << "\",\n"

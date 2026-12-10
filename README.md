@@ -109,6 +109,11 @@ The steps in detail, including admin rights and autostart, are in
 - **Advanced**: Manual add / rename; *Port*; *Display driver*; *Separate USB
   and Wi-Fi quality settings* (each with a **Dynamic**/**Fixed** mode and a
   **Speed**/**Balanced**/**Quality** preset); *Restart as administrator*.
+- **Config file only**: `"ignoreDecodeBudget": true` in `config.json` paces the
+  stream by the iPad's display rate alone, ignoring the decode budget it
+  announces. The iPad Air 2 and iPad mini 4 announce H.264 Level 4.2, which
+  holds their 2048x1536 panel to 42 fps; with this set the sender streams up to
+  60. Default `false`. Applies from the next connect.
 
 ## Pause mode
 
