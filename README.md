@@ -32,6 +32,18 @@ MTT support, the USB transport, pause mode and the reworked encoder pipeline
 were contributed by Michael Sciscenti ([@mshish](https://github.com/mshish)) in
 [pull request #1](https://github.com/martinhoess/opendisplay-win/pull/1).
 
+## Alternative
+
+[vhdlmike-labs/opendisplay-win](https://github.com/vhdlmike-labs/opendisplay-win)
+is a second, independent Windows sender, written in Rust on top of
+OpenDisplay's own protocol crates. OpenDisplay plans to ship it as its official
+Windows sender, first as a beta
+([peetzweg/opendisplay#384](https://github.com/peetzweg/opendisplay/issues/384#issuecomment-7672873334)),
+and to take Pencil pressure and tilt, the USB/Wi-Fi handoff and several iPads
+at once over from this project. It also has a mirror mode that needs no
+driver, a battery saver and a zip that installs the signed virtual display
+driver for you.
+
 ## How it works
 
 The iPad app listens on TCP port 9000; the Windows sender connects to it and:
