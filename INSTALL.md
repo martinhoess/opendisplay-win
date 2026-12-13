@@ -63,8 +63,14 @@ reconnects every iPad.
 ## 2. USB (optional)
 
 USB goes through Apple's usbmuxd, which comes with the **Apple Devices** app or
-**iTunes**; one of them has to be installed. The iPad must trust this PC, and
-OpenDisplay must be open on it.
+**iTunes**; one of them has to be installed. Without either app, Apple Mobile
+Device Support alone is enough:
+
+```
+winget install -e --id Apple.AppleMobileDeviceSupport
+```
+
+The iPad must trust this PC, and OpenDisplay must be open on it.
 
 There is nothing to configure per iPad. An entry uses the cable once it knows
 the iPad's id: entries added from Nearby have it, and a typed-in address learns
