@@ -13,8 +13,11 @@ not connect. Install one of them (or both) once, as administrator.
 
 1. From the
    [Virtual-Display-Driver releases](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases)
-   download Virtual Driver Control (`VDD.Control.<version>.zip`), extract it,
-   run it and click **Install Driver**.
+   download Virtual Driver Control (`VirtualDriverControl-<version>-x64.exe`,
+   a signed portable app), run it and install the driver from it.
+   opendisplay-win was tested with driver 25.7.23 (installed with the older
+   `VDD.Control.25.7.23.zip`, button **Install Driver**); newer driver
+   versions have not been tested yet.
 2. The driver keeps its settings in `C:\VirtualDisplayDriver`. opendisplay-win
    writes two files there: `vdd_settings.xml` (the mode list, `CustomEdid`,
    `PreventSpoof` and, if it was 0, the monitor count set to 1) and

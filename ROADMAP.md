@@ -11,7 +11,10 @@ Driver (IddCx)**, and a Windows driver must be code-signed to install without
 test-signing mode (which is an unacceptable end-user experience). This is the
 real cost and the gating decision; the upstream maintainer independently
 reached the same conclusion in
-[opendisplay#65](https://github.com/peetzweg/opendisplay/issues/65).
+[opendisplay#65](https://github.com/peetzweg/opendisplay/issues/65). In
+December 2026 upstream decided that a first release can ship with the signed
+MTT driver and needs neither its own driver nor a signing route
+([opendisplay#384](https://github.com/peetzweg/opendisplay/issues/384#issuecomment-7672873334)).
 
 | Path | Cost | Effort |
 |------|------|--------|
@@ -123,14 +126,15 @@ component-mapping, some ours. Done items first:
   MFTs; the capture's D3D11 device is shared with any hardware MFT that accepts
   it. The CPU BGRA→NV12 conversion is only the fallback for encoders that
   don't.
+- ~~**Clock-sync / latency overlay**~~: **done in the sender.** Every video
+  frame carries the `{"cap":…,"snd":…}` timing prefix, and a receiver `ping`
+  is answered with a `pong` carrying the sender's clock.
 - **⚠️ Security**: the link is currently **unencrypted and unauthenticated**:
   anyone on the LAN can connect, see the screen, **and inject input** (i.e.
   remote-control the PC). A real blocker for public distribution. Add pairing
   (PIN) and optionally TLS *before* shipping widely.
 - **Multi-touch**: the stock receiver collapses multi-finger input to scroll;
   real multi-touch needs a receiver change.
-- **Clock-sync / latency overlay**: the telemetry prefix + `pong` reply we
-  currently skip would light up the iPad's latency overlay. Nice-to-have.
 - **Smaller items**: adaptive bitrate; GPU device-lost / multi-GPU robustness;
   auto-update.
 
