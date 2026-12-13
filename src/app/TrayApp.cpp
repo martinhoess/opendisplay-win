@@ -1223,6 +1223,7 @@ void OpenSettingsAndApply(HWND hwnd, TrayContext* ctx)
         ctx->cfg.usbLinkIds = onDisk.usbLinkIds;
         ctx->cfg.panelIds = onDisk.panelIds;
         ctx->cfg.panelSizes = onDisk.panelSizes;
+        ctx->cfg.ignoreDecodeBudget = onDisk.ignoreDecodeBudget; // file-only key, may be hand-edited
     }
 
     if (state.restartAdminRequested) {
